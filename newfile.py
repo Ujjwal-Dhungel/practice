@@ -1,6 +1,5 @@
-a=4
-b=3
-if(a>=5):
-    print("hello")
-else:
-    print("not hello")
+n=int(input("enter any number"))
+i=1
+while(i<=10):
+    print(f"{n}*{i}={n*i}")
+    i +=1
