@@ -5,18 +5,12 @@ import subprocess
 from datetime import datetime
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-INTERVAL = 5  # 5 minutes
-
-IGNORE = {
-    ".git", ".venv", "venv", "node_modules",
-    "__pycache__", "dist", "build"
-}
+INTERVAL = 300  # 5 minutes
 
 SECRET_FILES = {
     ".env", ".env.local", "credentials.json",
     "secrets.json", "id_rsa", "id_ed25519"
 }
-
 
 def git(*args):
     return subprocess.run(
@@ -26,7 +20,6 @@ def git(*args):
         text=True
     )
 
-
 def is_secret(path):
     name = os.path.basename(path)
     return (
@@ -35,42 +28,32 @@ def is_secret(path):
         or name.endswith((".pem", ".key", ".p12", ".pfx"))
     )
 
-
 def auto_push():
     status = git("status", "--short")
 
-    if status.returncode != 0 or not status.stdout.strip():
+    if status.returncode != 0:
+        print("Git status failed:", status.stderr)
         return
 
-    changes = status.stdout.strip().splitlines()
+    if not status.stdout.strip():
+        print("No changes found.")
+        return
 
     print("\nChanges detected:", datetime.now())
 
     files = []
-    for line in changes:
+    for line in status.stdout.splitlines():
         path = line[3:].strip().strip('"')
         files.append(path)
 
     if any(is_secret(f) for f in files):
-        print("Secret file detected. Push cancelled.")
-        return
-
-    print("\nChanged files:")
-    for f in files:
-        print("-", f)
-
-    answer = input(
-        "\nApprove commit and push? (yes/no): "
-    ).strip().lower()
-
-    if answer != "yes":
-        print("Cancelled.")
+        print("Secret file detected. Skipping push.")
         return
 
     branch = git("branch", "--show-current").stdout.strip()
 
     if not branch:
-        print("No Git branch found.")
+        print("No current branch.")
         return
 
     remote = git("remote", "get-url", "origin")
@@ -80,6 +63,7 @@ def auto_push():
         return
 
     fetch = git("fetch")
+
     if fetch.returncode != 0:
         print("Fetch failed:", fetch.stderr)
         return
@@ -93,31 +77,30 @@ def auto_push():
         behind = git("rev-list", "--count", f"HEAD..@{{u}}")
 
         if behind.returncode != 0 or int(behind.stdout.strip()) > 0:
-            print("Remote has new commits. Push cancelled.")
+            print("Remote changes detected. Skipping push.")
             return
 
     add = git("add", "-A")
+
     if add.returncode != 0:
-        print("Staging failed.")
+        print("Staging failed:", add.stderr)
         return
 
     staged = git("diff", "--cached", "--name-only").stdout.splitlines()
 
-    if not staged or any(is_secret(f) for f in staged):
-        print("No safe files to commit or secret detected.")
+    if not staged:
+        print("Nothing to commit.")
         return
 
-    print("\nFinal staged files:")
-    for f in staged:
-        print("-", f)
-
-    confirm = input("Confirm commit and push? (yes/no): ").strip().lower()
-
-    if confirm != "yes":
-        print("Cancelled. Changes remain staged.")
+    if any(is_secret(f) for f in staged):
+        print("Secret file staged. Skipping commit.")
         return
 
-    commit = git("commit", "-m", "update: automatic project sync")
+    commit = git(
+        "commit",
+        "-m",
+        f"auto: project sync {datetime.now():%Y-%m-%d %H:%M}"
+    )
 
     if commit.returncode != 0:
         print("Commit failed:", commit.stderr)
@@ -127,11 +110,13 @@ def auto_push():
 
     if push.returncode != 0:
         print("Push failed:", push.stderr)
+        print("Local commit preserved.")
         return
 
-    print("\nSUCCESS: GitHub updated!")
+    print("\nGITHUB PUSH SUCCESS")
     print("Branch:", branch)
     print("Files:", len(staged))
+    print("Repository:", remote.stdout.strip())
 
 
 if __name__ == "__main__":
@@ -141,7 +126,7 @@ if __name__ == "__main__":
         raise SystemExit(1)
 
     print("GitHub Auto Push Agent Started")
-    print("Checking project every 5 minutes.")
+    print("Automatic synchronization every 5 minutes.")
 
     while True:
         try:
@@ -149,5 +134,5 @@ if __name__ == "__main__":
         except Exception as error:
             print("Error:", error)
 
-        print("\nNext check in 5 minutes...")
+        print("Next check in 5 minutes...")
         time.sleep(INTERVAL)
