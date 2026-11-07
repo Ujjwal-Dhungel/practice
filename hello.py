@@ -1,11 +1,11 @@
 
 import os
-import subprocess
 import time
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
+import subprocess
+from datetime import datetime
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
+INTERVAL = 5  # 5 minutes
 
 IGNORE = {
     ".git", ".venv", "venv", "node_modules",
@@ -17,7 +17,8 @@ SECRET_FILES = {
     "secrets.json", "id_rsa", "id_ed25519"
 }
 
-def run_git(*args):
+
+def git(*args):
     return subprocess.run(
         ["git", *args],
         cwd=PROJECT_DIR,
@@ -25,214 +26,128 @@ def run_git(*args):
         text=True
     )
 
-def get_changes():
-    result = run_git("status", "--short")
-    return result.stdout.strip()
 
-def check_secrets(changes):
-    for line in changes.splitlines():
-        filename = line[3:].strip().strip('"')
-        basename = os.path.basename(filename)
+def is_secret(path):
+    name = os.path.basename(path)
+    return (
+        name in SECRET_FILES
+        or name.startswith(".env.")
+        or name.endswith((".pem", ".key", ".p12", ".pfx"))
+    )
 
-        if (
-            basename in SECRET_FILES
-            or basename.startswith(".env.")
-            or basename.endswith((".pem", ".key", ".p12", ".pfx"))
-        ):
-            return True, filename
 
-    return False, None
+def auto_push():
+    status = git("status", "--short")
 
-def push_to_github():
-    changes = get_changes()
-
-    if not changes:
-        print("No changes detected.")
+    if status.returncode != 0 or not status.stdout.strip():
         return
 
-    print("\n===== FILE CHANGES =====")
-    print(changes)
+    changes = status.stdout.strip().splitlines()
 
-    secret_found, filename = check_secrets(changes)
+    print("\nChanges detected:", datetime.now())
 
-    if secret_found:
-        print(f"SECURITY WARNING: Sensitive file detected: {filename}")
-        print("Push cancelled.")
+    files = []
+    for line in changes:
+        path = line[3:].strip().strip('"')
+        files.append(path)
+
+    if any(is_secret(f) for f in files):
+        print("Secret file detected. Push cancelled.")
         return
 
-    print("\nReview your changes before continuing.")
+    print("\nChanged files:")
+    for f in files:
+        print("-", f)
 
-    diff = run_git("diff")
-    staged_diff = run_git("diff", "--cached")
-
-    print("\n===== UNSTAGED DIFF =====")
-    print(diff.stdout[:5000])
-
-    print("\n===== STAGED DIFF =====")
-    print(staged_diff.stdout[:5000])
-
-    confirmation = input(
-        "\nApprove staging, committing and pushing? (yes/no): "
+    answer = input(
+        "\nApprove commit and push? (yes/no): "
     ).strip().lower()
 
-    if confirmation != "yes":
-        print("Push cancelled.")
+    if answer != "yes":
+        print("Cancelled.")
         return
 
-    # Fetch remote updates
-    fetch = run_git("fetch")
+    branch = git("branch", "--show-current").stdout.strip()
 
+    if not branch:
+        print("No Git branch found.")
+        return
+
+    remote = git("remote", "get-url", "origin")
+
+    if remote.returncode != 0:
+        print("GitHub remote not configured.")
+        return
+
+    fetch = git("fetch")
     if fetch.returncode != 0:
         print("Fetch failed:", fetch.stderr)
         return
 
-    branch = run_git("branch", "--show-current").stdout.strip()
-
-    if not branch:
-        print("No current Git branch.")
-        return
-
-    remote = run_git("remote", "get-url", "origin")
-
-    if remote.returncode != 0:
-        print("GitHub remote 'origin' is not configured.")
-        return
-
-    # Stop if remote has commits not present locally
-    upstream = run_git(
-        "rev-parse", "--abbrev-ref", "--symbolic-full-name",
-        "@{u}"
+    upstream = git(
+        "rev-parse", "--abbrev-ref",
+        "--symbolic-full-name", "@{u}"
     )
 
     if upstream.returncode == 0:
-        behind = run_git(
-            "rev-list", "--count",
-            f"HEAD..@{{u}}"
-        )
+        behind = git("rev-list", "--count", f"HEAD..@{{u}}")
 
         if behind.returncode != 0 or int(behind.stdout.strip()) > 0:
-            print("Remote has new commits. Sync safely before pushing.")
+            print("Remote has new commits. Push cancelled.")
             return
 
-    # Stage all non-ignored changes
-    add = run_git("add", "-A")
-
+    add = git("add", "-A")
     if add.returncode != 0:
-        print("Staging failed:", add.stderr)
+        print("Staging failed.")
         return
 
-    # Check staged files for secrets
-    staged = run_git(
-        "diff", "--cached", "--name-only"
-    ).stdout.splitlines()
+    staged = git("diff", "--cached", "--name-only").stdout.splitlines()
 
-    for filename in staged:
-        basename = os.path.basename(filename)
-
-        if (
-            basename in SECRET_FILES
-            or basename.startswith(".env.")
-            or basename.endswith((".pem", ".key", ".p12", ".pfx"))
-        ):
-            print("Sensitive file staged. Cancelling commit.")
-            print("Unstage it manually before trying again.")
-            return
-
-    staged_diff = run_git("diff", "--cached")
-
-    if not staged_diff.stdout.strip():
-        print("Nothing to commit.")
+    if not staged or any(is_secret(f) for f in staged):
+        print("No safe files to commit or secret detected.")
         return
 
-    print("\n===== FINAL STAGED CHANGES =====")
-    print(staged_diff.stdout[:5000])
+    print("\nFinal staged files:")
+    for f in staged:
+        print("-", f)
 
-    final_confirmation = input(
-        "\nConfirm these exact staged changes? (yes/no): "
-    ).strip().lower()
+    confirm = input("Confirm commit and push? (yes/no): ").strip().lower()
 
-    if final_confirmation != "yes":
-        print("Commit cancelled. Changes remain staged.")
+    if confirm != "yes":
+        print("Cancelled. Changes remain staged.")
         return
 
-    message = input(
-        "\nEnter commit message (or press Enter for automatic): "
-    ).strip()
-
-    if not message:
-        message = "update: sync project changes"
-
-    commit = run_git("commit", "-m", message)
+    commit = git("commit", "-m", "update: automatic project sync")
 
     if commit.returncode != 0:
         print("Commit failed:", commit.stderr)
         return
 
-    # Push
-    push = run_git("push")
+    push = git("push")
 
     if push.returncode != 0:
         print("Push failed:", push.stderr)
-        print("Your local commit has been preserved.")
         return
 
-    print("\n===== GITHUB PUSH SUCCESS =====")
-    print("Repository:", remote.stdout.strip())
+    print("\nSUCCESS: GitHub updated!")
     print("Branch:", branch)
-    print("Commit:", message)
-    print("Files committed:", len(staged))
-    print("Status: SUCCESS")
-
-
-class ChangeHandler(FileSystemEventHandler):
-    def __init__(self):
-        self.last_change = 0
-
-    def on_any_event(self, event):
-        if event.is_directory:
-            return
-
-        if any(part in IGNORE for part in event.src_path.split(os.sep)):
-            return
-
-        if ".git" in event.src_path.split(os.sep):
-            return
-
-        self.last_change = time.time()
+    print("Files:", len(staged))
 
 
 if __name__ == "__main__":
-    if run_git("rev-parse", "--is-inside-work-tree").returncode != 0:
-        print("This folder is not a Git repository.")
-        print("Run git init and configure your GitHub remote first.")
+
+    if git("rev-parse", "--is-inside-work-tree").returncode != 0:
+        print("Not a Git repository.")
         raise SystemExit(1)
 
-    print("GitHub Push Assistant Started")
-    print("Watching project files...")
-    print("Type PUSH to upload changes or EXIT to quit.")
+    print("GitHub Auto Push Agent Started")
+    print("Checking project every 5 minutes.")
 
-    observer = Observer()
-    handler = ChangeHandler()
+    while True:
+        try:
+            auto_push()
+        except Exception as error:
+            print("Error:", error)
 
-    observer.schedule(handler, PROJECT_DIR, recursive=True)
-    observer.start()
-
-    try:
-        while True:
-            command = input("\nCommand: ").strip().upper()
-
-            if command == "PUSH":
-                push_to_github()
-
-            elif command == "EXIT":
-                break
-
-            else:
-                print("Available commands: PUSH, EXIT")
-
-    except KeyboardInterrupt:
-        pass
-
-    finally:
-        observer.stop()
-        observer.join()
+        print("\nNext check in 5 minutes...")
+        time.sleep(INTERVAL)
