@@ -49,7 +49,7 @@ def clean_data(data):
 
 
 # 5. Read original JSON file
-with open("store_data.json", "r", encoding="utf-8") as file:
+with open("practicefolder/store_data.json", "r", encoding="utf-8") as file:
     data = json.load(file)
 
 
