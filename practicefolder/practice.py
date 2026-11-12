@@ -1,3 +1,12 @@
 marks=[98,89,49,46,54]
 print(marks)
 print(marks[0])
+marks=[98,89,49,46,54]
+print(marks)
+print(marks[1])
+marks=[98,89,49,46,54]
+print(marks)
+print(marks[3])
+marks=[98,89,49,46,54]
+print(marks)
+print(marks[0])
