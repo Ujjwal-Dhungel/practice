@@ -41,7 +41,8 @@
 # b.show_balance()
 # b.pratectedbalance()
 # b.publicbalance()
-#inderitance
+
+#inheritance
 class Parent:
     def show(self):
         print("I am a parent")
@@ -54,6 +55,7 @@ class anewchild(Child):
     pass
 c=anewchild()
 c.show()
+
 #polymorphism
 class Dog:
     def sound(self):
