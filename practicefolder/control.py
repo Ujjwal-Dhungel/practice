@@ -1,4 +1,4 @@
 # from importpy import name,password
 import importpy
-print(name)
-print(password)
+print(importpy.name)
+print(importpy.password)
