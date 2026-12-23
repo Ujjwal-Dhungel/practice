@@ -45,7 +45,7 @@ practice/
 - [Scikit-learn](https://scikit-learn.org/)
 - [TensorFlow](https://www.tensorflow.org/)
 - [Kaggle](https://www.kaggle.com/)
-- [jupyter lab](https://jupyterlab.com/)
+- [jupyter lab](https://http://localhost:8888/lab.com/)
 
 ## My Practice Goals
 - Practise coding regularly.
