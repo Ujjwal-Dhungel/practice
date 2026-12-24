@@ -1,1 +1,1 @@
-this is for practice
+this is for pure practice python program
